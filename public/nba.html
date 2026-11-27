@@ -637,6 +637,13 @@
   .ouc-bar{height:6px;border-radius:9999px;background:var(--surface-low);overflow:hidden;}
   .ouc-bar > div{height:100%;border-radius:9999px;background:var(--outline);opacity:0.55;}
   .ouc-ladder .ouc-today{background:var(--surface-low);border-radius:8px;padding:4px 6px;}
+  .qd-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;}
+  .qd-c{display:flex;flex-direction:column;align-items:center;gap:4px;font-family:'JetBrains Mono',monospace;font-size:12px;}
+  .qd-c small{font-size:9px;color:var(--outline);}
+  .qd-bar{width:100%;height:72px;position:relative;background:var(--surface-low);border-radius:8px;overflow:hidden;}
+  .qd-mid{position:absolute;left:0;right:0;top:50%;height:1px;background:var(--hairline);}
+  .qd-fill{position:absolute;left:25%;width:50%;border-radius:3px;}
+  @media (max-width:640px){ .qd-row{gap:3px;} .qd-c{font-size:9px;letter-spacing:-0.3px;} .qd-bar{height:56px;} }
   .ouc-sum-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:18px;}
   .ouc-sum{border:1px solid var(--hairline);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;}
   .ouc-sum-val{font-family:'JetBrains Mono',monospace;font-size:22px;font-weight:700;}
@@ -4413,7 +4420,57 @@ function renderWinnerContext() {
       ${row('Partidos cerrados (≤5)', close, close, false)}
       ${row('En back-to-back', g => isB2B(local, g), g => isB2B(away, g), false)}
     </div>
-    <div class="ouc-sub" style="margin-top:6px;">Récord ganador = rival con más de 50% de victorias hoy · cerrados = diferencia final de 5 o menos</div>`;
+    <div class="ouc-sub" style="margin-top:6px;">Récord ganador = rival con más de 50% de victorias hoy · cerrados = diferencia final de 5 o menos</div>
+    ${quartersHTML()}`;
+
+  // ── Por cuartos: estilo de juego de cada equipo ──
+  function quartersHTML() {
+    const KEYS = [['q1L','q1A'], ['q2L','q2A'], ['q3L','q3A'], ['q4L','q4A']];
+    const hasQ = (g) => KEYS.every(([a, b]) => g[a] != null && g[b] != null && g[a] !== '' && g[b] !== '');
+    const own = (team, g, i) => +(g.local === team ? g[KEYS[i][0]] : g[KEYS[i][1]]);
+    const opp = (team, g, i) => +(g.local === team ? g[KEYS[i][1]] : g[KEYS[i][0]]);
+
+    const diffs = (team, list) => [0, 1, 2, 3].map(i =>
+      list.length ? list.reduce((a, g) => a + own(team, g, i) - opp(team, g, i), 0) / list.length : null);
+
+    const qCell = (team, list) => {
+      if (!list.length) return `<div class="ouc-cell"><span style="color:var(--outline);">sin cuartos registrados</span></div>`;
+      return `<div class="qd-row">${diffs(team, list).map((v, i) => {
+        // Escala fija ±6 pts (igual para los dos equipos) y mínimo visible de 3px
+        const h = Math.max(3, Math.min(Math.abs(v) / 6, 1) * 34);
+        const col = v >= 0 ? 'var(--win)' : 'var(--lose)';
+        const pos = v >= 0 ? `bottom:50%;height:${h}px;` : `top:50%;height:${h}px;`;
+        return `<div class="qd-c"><div class="qd-bar"><div class="qd-mid"></div><div class="qd-fill" style="${pos}background:${col};"></div></div>
+          <span style="color:${col};">${v > 0 ? '+' : ''}${v.toFixed(1)}</span><small>Q${i + 1}</small></div>`;
+      }).join('')}</div>`;
+    };
+
+    const recCell = (w, n, extra) => {
+      if (!n) return `<div class="ouc-cell"><span style="color:var(--outline);">sin casos</span><small>${extra}</small></div>`;
+      const pct = w / n * 100;
+      return `<div class="ouc-cell"><span><b>${w}-${n - w}</b> · ${pct.toFixed(0)}%</span><small>${extra}</small>
+        <div class="ouc-bar"><div style="width:${pct}%;"></div></div></div>`;
+    };
+
+    const q1Cell = (team, list) => {
+      const winQ1 = list.filter(g => own(team, g, 0) > opp(team, g, 0));
+      const w = winQ1.filter(g => won(team, g)).length;
+      return recCell(w, winQ1.length, `récord final · ganó el Q1 en ${winQ1.length} de ${list.length}`);
+    };
+
+    const qL = tgL.filter(hasQ), qA = tgA.filter(hasQ);
+    return `
+      <div class="ouc-sub" style="margin-top:22px;font-weight:700;letter-spacing:1px;">POR CUARTOS</div>
+      <div class="ouc-sub" style="margin-top:0;">Diferencial promedio por cuarto (lo que anota menos lo que recibe)</div>
+      <div class="ouc-grid" style="grid-template-columns:minmax(64px,0.8fr) minmax(0,1fr) minmax(0,1fr);">
+        <div></div>
+        <div class="ouc-h" style="color:${colorL};">${shortL}</div>
+        <div class="ouc-h" style="color:${colorA};">${shortA}</div>
+        <div class="ouc-lbl">Diferencial por cuarto</div>${qCell(local, qL)}${qCell(away, qA)}
+        <div class="ouc-lbl">Cuando gana el 1er cuarto</div>${q1Cell(local, qL)}${q1Cell(away, qA)}
+      </div>
+      <div class="ouc-sub" style="margin-top:6px;">Q4 incluye minutos de suplentes en palizas · solo partidos con los 4 cuartos registrados</div>`;
+  }
 }
 
 // ────────────────────────────────────────────────────
