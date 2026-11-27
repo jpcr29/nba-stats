@@ -8750,6 +8750,16 @@ function previaItems(src, date) {
   fixtures.forEach(f => {
     const L = f.local, A = f.away, cands = [];
     const pL = pos(L), pA = pos(A);
+    // 0) NBA Cup: "final de grupo". Noche de Copa, último partido de grupo de los dos, y son el 1º y el 2º del grupo
+    if (cupPhase(date) === 'group' && cupSameGroup(L, A)) {
+      const gr = CUP_TEAM[L], rows = cupStandings(src, prevDay).groups[gr] || [];
+      const cL = rows.find(r => r.team === L), cA = rows.find(r => r.team === A);
+      if (cL && cA && cL.gp === 3 && cA.gp === 3 && cL.pos <= 2 && cA.pos <= 2) {
+        const [a, b] = cL.pos < cA.pos ? [cL, cA] : [cA, cL];
+        cands.push({ s: 10, dot: a.team, label: 'NBA Cup', big: '1º vs 2º', head: `se juegan el Grupo ${gr}`, ctx: `${a.w}-${a.l} vs ${b.w}-${b.l} en la Copa.`,
+          cap: `${sh(a.team)} (${a.w}-${a.l}) ante ${sh(b.team)} (${b.w}-${b.l}) en la NBA Cup` });
+      }
+    }
     // 1) Duelo de arriba: los dos entre los 3 primeros de su conferencia
     if (pL && pA && pL.pos <= 3 && pA.pos <= 3 && tbConfOf(L) === tbConfOf(A)) {
       const [a, b] = pL.pos < pA.pos ? [pL, pA] : [pA, pL];
@@ -8770,7 +8780,7 @@ function previaItems(src, date) {
     }
     if (!cands.length) return;
     const c = cands.sort((a, b) => b.s - a.s)[0], rival = c.dot === L ? A : L;
-    out.push({ type: 'previa', previa: true, kind: c.kind, label: 'Hoy se juega', value: c.big, dot: c.dot, teamLabel: c.dot, teams: [L, A], score: c.s,
+    out.push({ type: 'previa', previa: true, kind: c.kind, label: c.label || 'Hoy se juega', value: c.big, dot: c.dot, teamLabel: c.dot, teams: [L, A], score: c.s,
       hook: `${c.big} ${c.head}`, soc: { big: c.big, head: c.head, ctx: c.ctx, foot: `${c.dot === L ? 'vs' : '@'} ${sh(rival)} · hoy` }, ...(c.cap ? { capCtx: c.cap } : {}) });
   });
   // un solo "moneda al aire" y un solo "favorito" (los mejores)
