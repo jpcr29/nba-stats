@@ -1672,6 +1672,7 @@
       <div class="form-subtitle" style="margin-bottom:0;">Apuestas simuladas a $5.000 fijos (sin plata real). Se compara lo que tú elegiste con lo que habría hecho el modelo en esos mismos partidos y cuotas.</div>
     </div>
     <div id="ap-day-box"></div>
+    <div class="bt-summary-grid" id="ap-my-metrics"></div>
     <div class="bt-section-title">Tú vs Modelo</div>
     <div id="ap-metrics"></div>
     <div class="bt-section-title">P&amp;L acumulado por día · Tú vs Modelo a ciegas</div>
@@ -3321,11 +3322,12 @@ const betKey = (g) => `${g.date}|${teamsKey(g.local, g.away)}|${g.mercado}`;
 const betSide = (g) => g.mercado === 'ML' ? (g.mlSel === 'L' ? g.local : g.away) : g.ou;
 
 // Estadística comparable: récord, acierto vs mínimo, P&L y rendimiento por cada $1.000 apostados
-function cmpStat(list, cuotaOf, winOf, plOf) {
+function cmpStat(list, cuotaOf, winOf, plOf, stakeOf = () => STAKE_SIMPLE) {
   const n = list.length, w = list.filter(winOf).length;
   const pl = list.reduce((a, x) => a + plOf(x), 0);
+  const staked = list.reduce((a, x) => a + stakeOf(x), 0);
   const avgC = n ? list.reduce((a, x) => a + cuotaOf(x), 0) / n : 0;
-  return { n, w, l: n - w, pl, acc: n ? w / n * 100 : 0, be: avgC ? 100 / avgC : 0, per1k: n ? pl / (n * STAKE_SIMPLE) * 1000 : 0 };
+  return { n, w, l: n - w, pl, staked, acc: n ? w / n * 100 : 0, be: avgC ? 100 / avgC : 0, per1k: staked ? pl / staked * 1000 : 0 };
 }
 
 function renderCompare(allBets) {
@@ -3351,6 +3353,7 @@ function renderCompare(allBets) {
   const S = (yl, ml) => ({
     you: cmpStat(yl, g => g.cuota, g => g.ganada === 'SI', betPL),
     mod: cmpStat(ml, e => e.cuota, e => e.res === 'SI', e => mPL(e, false)),
+    modU: cmpStat(ml, e => e.cuota, e => e.res === 'SI', e => mPL(e, true), e => STAKE_SIMPLE * e.units),
   });
   const all = S(youL, modL);
   const byM = (mk) => S(youL.filter(g => g.mercado === mk), modL.filter(e => e.market === mk));
@@ -3360,27 +3363,30 @@ function renderCompare(allBets) {
   const acc = (r) => r.n ? `<span style="color:${r.acc >= r.be ? 'var(--win)' : 'var(--lose)'};">${r.acc.toFixed(0)}%</span> / ${r.be.toFixed(0)}%` : '—';
   const money = (x, n) => n ? `<span style="color:${col(x)};white-space:nowrap;">${fmtCOP(x)}</span>` : '—';
   const mk = (r) => r.n ? `${r.w}-${r.l} · ${money(r.pl, r.n)}` : '—';
-  const best = (a, b) => (!a.n || !b.n) ? '' : a.per1k > b.per1k ? 'you' : b.per1k > a.per1k ? 'mod' : '';
-  const win = best(all.you, all.mod);
+  // 🏆 al que más rinde por cada $1.000 apostados
+  const cand = [['you', all.you], ['mod', all.mod], ['modU', all.modU]].filter(([, r]) => r.n);
+  const win = cand.length > 1 ? cand.reduce((a, b) => (b[1].per1k > a[1].per1k ? b : a))[0] : '';
   const star = (who) => win === who ? ' 🏆' : '';
-  const row = (lbl, a, b, strong) => `<div class="bt-row" style="grid-template-columns:1.3fr 1fr 1fr;${strong ? 'background:var(--surface-low);' : ''}">
-      <div style="${mono}color:var(--outline);">${lbl}</div><div style="${mono}${strong ? 'font-weight:700;' : ''}">${a}</div><div style="${mono}${strong ? 'font-weight:700;' : ''}">${b}</div></div>`;
+  const G = '1.25fr 1fr 1fr 1fr';
+  const row = (lbl, a, b, c, strong) => `<div class="bt-row" style="grid-template-columns:${G};${strong ? 'background:var(--surface-low);' : ''}">
+      <div style="${mono}color:var(--outline);">${lbl}</div>${[a, b, c].map(v => `<div style="${mono}${strong ? 'font-weight:700;' : ''}">${v}</div>`).join('')}</div>`;
+  const stakedTxt = (r) => r.n ? `${r.n} <small style="color:var(--outline);white-space:nowrap;">· $${Math.round(r.staked).toLocaleString('es-CO')}</small>` : '0';
 
   el.innerHTML = `
     <div class="bt-table-wrap">
-      <div class="bt-table-header" style="grid-template-columns:1.3fr 1fr 1fr;">
-        <div>Desde ${fmtDate(first)} · ${D.size} día${D.size > 1 ? 's' : ''}</div><div>Tú${star('you')}</div><div>Modelo a ciegas${star('mod')}</div>
+      <div class="bt-table-header" style="grid-template-columns:${G};">
+        <div>Desde ${fmtDate(first)} · ${D.size} día${D.size > 1 ? 's' : ''}</div><div>Tú${star('you')}</div><div>Modelo · fijo${star('mod')}</div><div>Modelo · unidades${star('modU')}</div>
       </div>
-      ${row('Apuestas resueltas', all.you.n, all.mod.n)}
-      ${row('Récord', rec(all.you), rec(all.mod))}
-      ${row('Acierto / mínimo', acc(all.you), acc(all.mod))}
-      ${row('P&amp;L ($5.000 fijo)', money(all.you.pl, all.you.n), money(all.mod.pl, all.mod.n))}
-      ${row('Por cada $1.000 apostados', money(all.you.per1k, all.you.n), money(all.mod.per1k, all.mod.n), true)}
-      ${row('Moneyline', mk(ml.you), mk(ml.mod))}
-      ${row('Over/Under', mk(ou.you), mk(ou.mod))}
-      ${row('Pendientes', youPend, modPend)}
+      ${row('Apuestas · total apostado', stakedTxt(all.you), stakedTxt(all.mod), stakedTxt(all.modU))}
+      ${row('Récord', rec(all.you), rec(all.mod), rec(all.modU))}
+      ${row('Acierto / mínimo', acc(all.you), acc(all.mod), acc(all.modU))}
+      ${row('P&amp;L', money(all.you.pl, all.you.n), money(all.mod.pl, all.mod.n), money(all.modU.pl, all.modU.n))}
+      ${row('Por cada $1.000 apostados', money(all.you.per1k, all.you.n), money(all.mod.per1k, all.mod.n), money(all.modU.per1k, all.modU.n), true)}
+      ${row('Moneyline', mk(ml.you), mk(ml.mod), mk(ml.modU))}
+      ${row('Over/Under', mk(ou.you), mk(ou.mod), mk(ou.modU))}
+      ${row('Pendientes', youPend, modPend, modPend)}
     </div>
-    <div class="apd-sub" style="margin-top:8px;">"Por cada $1.000 apostados" es la comparación justa: no depende de cuántas apuestas hizo cada uno. Solo cuenta días con picks del modelo registrados. ${histoLine}</div>`;
+    <div class="apd-sub" style="margin-top:8px;">Modelo a ciegas: sus picks en todos los partidos registrados. "Fijo" = siempre $5.000; "unidades" = 1u = $5.000 según lo que sugiere (0.75u, 1.5u, 2.5u). "Por cada $1.000 apostados" es la comparación justa: se calcula sobre lo que realmente arriesgó cada uno. Solo cuenta días con picks del modelo registrados.</div>`;
 }
 
 // Partido a partido: dónde coinciden, dónde se separan
@@ -3524,6 +3530,34 @@ function renderApuestas() {
 
   const resolved = allBets.filter(g => g.ganada === 'SI' || g.ganada === 'NO');
   const plColor = (x) => x >= 0 ? 'var(--win)' : 'var(--lose)';
+
+  // ── Tus métricas de siempre (todas tus apuestas, con o sin modelo) ──
+  const you = summarize(resolved, g => g.cuota, g => g.ganada === 'SI', betPL);
+  const pending = allBets.filter(g => g.ganada !== 'SI' && g.ganada !== 'NO');
+  const per1k = you.n ? you.pl / (you.n * STAKE_SIMPLE) * 1000 : 0;
+  document.getElementById('ap-my-metrics').innerHTML = `
+    <div class="bt-metric">
+      <div class="bt-metric-label">Tú · P&amp;L total</div>
+      <div class="bt-metric-value" style="color:${plColor(you.pl)};">${fmtCOP(you.pl)}</div>
+      <div class="bt-metric-sub">${you.n} resueltas · ${you.w}W – ${you.n - you.w}L</div>
+    </div>
+    <div class="bt-metric">
+      <div class="bt-metric-label">Tú · Acierto</div>
+      <div class="bt-metric-value">${you.n ? you.acc.toFixed(1) + '%' : '—'}</div>
+      <div class="bt-metric-sub">${you.n ? `mínimo para no perder: ${you.be.toFixed(1)}%` : 'sin apuestas resueltas'}</div>
+    </div>
+    <div class="bt-metric">
+      <div class="bt-metric-label">Tú · Por cada $1.000</div>
+      <div class="bt-metric-value" style="color:${plColor(per1k)};">${you.n ? fmtCOP(per1k) : '—'}</div>
+      <div class="bt-metric-sub">${you.n ? `apostaste $${(you.n * STAKE_SIMPLE).toLocaleString('es-CO')} en total` : 'sin apuestas resueltas'}</div>
+    </div>
+    <div class="bt-metric">
+      <div class="bt-metric-label">Pendientes</div>
+      <div class="bt-metric-value">${pending.length}</div>
+      <div class="bt-metric-sub">esperando resultado</div>
+    </div>
+  `;
+
   renderCompare(allBets);
 
   // ── Partido a partido y por confianza ──
@@ -3570,8 +3604,8 @@ function renderApuestas() {
     type: 'line',
     data: { labels: curveLabels, datasets: [
       { label: 'Tú', data: dYou, borderColor: '#5200ff', backgroundColor: 'rgba(82,0,255,0.08)', fill: true, tension: 0.3, pointRadius: 0, borderWidth: 2 },
-      { label: 'Modelo a ciegas ($5.000 fijo)', data: dMod, borderColor: '#e67e22', fill: false, tension: 0.3, pointRadius: 2, borderWidth: 2 },
-      { label: 'Modelo con unidades', data: dModU, borderColor: '#e67e22', borderDash: [5, 4], fill: false, tension: 0.3, pointRadius: 0, borderWidth: 1.5 },
+      { label: 'Modelo a ciegas · fijo', data: dMod, borderColor: '#e67e22', fill: false, tension: 0.3, pointRadius: 2, borderWidth: 2 },
+      { label: 'Modelo a ciegas · unidades', data: dModU, borderColor: '#e67e22', borderDash: [5, 4], fill: false, tension: 0.3, pointRadius: 0, borderWidth: 2 },
     ]},
     options: {
       responsive: true,
@@ -3586,8 +3620,6 @@ function renderApuestas() {
       }
     }
   });
-
-  apBankrollChart.setDatasetVisibility(2, false); apBankrollChart.update('none'); // 'con unidades' se activa desde la leyenda
 
   // ── Tabla ──
   const cols = '74px 1fr 1fr 80px 52px 44px 1.1fr 70px 90px';
