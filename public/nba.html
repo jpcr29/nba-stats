@@ -644,6 +644,11 @@
   .qd-mid{position:absolute;left:0;right:0;top:50%;height:1px;background:var(--hairline);}
   .qd-fill{position:absolute;left:25%;width:50%;border-radius:3px;}
   @media (max-width:640px){ .qd-row{gap:3px;} .qd-c{font-size:9px;letter-spacing:-0.3px;} .qd-bar{height:56px;} }
+  .apd-box{background:var(--surface);border:1px solid var(--outline-var);border-radius:16px;padding:18px 22px;margin:18px 0 6px;display:flex;flex-direction:column;gap:10px;}
+  .apd-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;}
+  .apd-title{font-family:'JetBrains Mono',monospace;font-size:11px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;color:var(--outline);}
+  .apd-main{font-size:17px;line-height:1.5;}
+  .apd-sub{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--outline);line-height:1.6;}
   .ouc-sum-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:18px;}
   .ouc-sum{border:1px solid var(--hairline);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;}
   .ouc-sum-val{font-family:'JetBrains Mono',monospace;font-size:22px;font-weight:700;}
@@ -1666,9 +1671,11 @@
       <div class="form-title" style="font-size:36px;">Seguimiento de Apuestas</div>
       <div class="form-subtitle" style="margin-bottom:0;">Apuestas simuladas a $5.000 fijos (sin plata real). Se compara lo que tú elegiste con lo que habría hecho el modelo en esos mismos partidos y cuotas.</div>
     </div>
-    <div class="bt-summary-grid" id="ap-metrics"></div>
-    <div class="bt-section-title">P&amp;L Acumulado · Tú vs Modelo</div>
-    <div class="bt-curve-wrap"><canvas id="ap-bankroll-chart" height="90"></canvas></div>
+    <div id="ap-day-box"></div>
+    <div class="bt-section-title">Tú vs Modelo</div>
+    <div id="ap-metrics"></div>
+    <div class="bt-section-title">P&amp;L acumulado por día · Tú vs Modelo a ciegas</div>
+    <div class="bt-curve-wrap"><div style="position:relative;height:300px;"><canvas id="ap-bankroll-chart"></canvas></div></div>
     <div class="bt-section-title">¿Dónde aciertas más?</div>
     <div id="ap-breakdown"></div>
     <div class="bt-section-title">Modelo · todos los partidos</div>
@@ -1687,6 +1694,9 @@
         <option value="lost">✘ Perdidas</option>
         <option value="pending">⏳ Pendientes</option>
         <option value="disagree">⇄ Contra el modelo</option>
+      </select>
+      <select class="search-input" id="ap-date" onchange="renderApuestas()" style="width:auto;">
+        <option value="">Todas las fechas</option>
       </select>
     </div>
     <div class="bt-table-wrap">
@@ -3282,12 +3292,227 @@ function accLine(r) {
   return `<span style="color:${ok ? 'var(--win)' : 'var(--lose)'};">${r.acc.toFixed(1)}%</span> acierto · mínimo ${r.be.toFixed(1)}%`;
 }
 
+// ════════════════════════════════════════════════════
+//  COMPARACIÓN TÚ vs MODELO A CIEGAS
+//  Solo cuenta los días en que hay picks del modelo registrados, para comparar el mismo período.
+// ════════════════════════════════════════════════════
+function cmpDates() { return new Set(modelPicks.map(r => r.date)); }
+const teamsKey = (a, b) => [a, b].sort().join('|');
+
+// Todas las decisiones del modelo (juegue o no), una por partido y mercado
+function modelEntries() {
+  const out = [];
+  modelPicks.forEach(r => ['ml', 'ou'].forEach(k => {
+    const m = r[k];
+    if (!m) return;
+    out.push({
+      date: r.date, key: `${r.date}|${teamsKey(r.local, r.away)}|${k === 'ml' ? 'ML' : 'OU'}`,
+      market: k === 'ml' ? 'ML' : 'OU',
+      side: k === 'ml' ? (m.pick === 'L' ? r.local : r.away) : m.pick,
+      plays: m.units > 0, units: m.units, cuota: m.cuota, res: resolveModelPick(r, k),
+    });
+  }));
+  return out;
+}
+const mPL = (e, useUnits) => e.res === 'SI' ? STAKE_SIMPLE * (useUnits ? e.units : 1) * (e.cuota - 1)
+                          : e.res === 'NO' ? -STAKE_SIMPLE * (useUnits ? e.units : 1) : 0;
+const isRes = (x) => x === 'SI' || x === 'NO';
+const betKey = (g) => `${g.date}|${teamsKey(g.local, g.away)}|${g.mercado}`;
+const betSide = (g) => g.mercado === 'ML' ? (g.mlSel === 'L' ? g.local : g.away) : g.ou;
+
+// Estadística comparable: récord, acierto vs mínimo, P&L y rendimiento por cada $1.000 apostados
+function cmpStat(list, cuotaOf, winOf, plOf) {
+  const n = list.length, w = list.filter(winOf).length;
+  const pl = list.reduce((a, x) => a + plOf(x), 0);
+  const avgC = n ? list.reduce((a, x) => a + cuotaOf(x), 0) / n : 0;
+  return { n, w, l: n - w, pl, acc: n ? w / n * 100 : 0, be: avgC ? 100 / avgC : 0, per1k: n ? pl / (n * STAKE_SIMPLE) * 1000 : 0 };
+}
+
+function renderCompare(allBets) {
+  const el = document.getElementById('ap-metrics');
+  if (!el) return;
+  const mono = "font-family:'JetBrains Mono',monospace;font-size:12px;";
+  const col = (x) => x >= 0 ? 'var(--win)' : 'var(--lose)';
+  const D = cmpDates();
+  const resolvedAll = allBets.filter(g => isRes(g.ganada));
+  const histo = cmpStat(resolvedAll, g => g.cuota, g => g.ganada === 'SI', betPL);
+  const histoLine = `Tu histórico completo: ${histo.w}-${histo.l} · <span style="color:${col(histo.pl)};">${fmtCOP(histo.pl)}</span>`;
+
+  if (!D.size) {
+    el.innerHTML = `<div class="apd-box"><div class="apd-sub">Todavía no hay picks del modelo registrados, así que no hay con qué comparar. Regístralos desde Predicción o con el botón del día.<br>${histoLine}</div></div>`;
+    return;
+  }
+  const first = [...D].sort()[0];
+  const youL = resolvedAll.filter(g => D.has(g.date));
+  const modL = modelEntries().filter(e => e.plays && isRes(e.res));
+  const youPend = allBets.filter(g => D.has(g.date) && !isRes(g.ganada)).length;
+  const modPend = modelEntries().filter(e => e.plays && !isRes(e.res)).length;
+
+  const S = (yl, ml) => ({
+    you: cmpStat(yl, g => g.cuota, g => g.ganada === 'SI', betPL),
+    mod: cmpStat(ml, e => e.cuota, e => e.res === 'SI', e => mPL(e, false)),
+  });
+  const all = S(youL, modL);
+  const byM = (mk) => S(youL.filter(g => g.mercado === mk), modL.filter(e => e.market === mk));
+  const ml = byM('ML'), ou = byM('OU');
+
+  const rec = (r) => r.n ? `${r.w}-${r.l}` : '—';
+  const acc = (r) => r.n ? `<span style="color:${r.acc >= r.be ? 'var(--win)' : 'var(--lose)'};">${r.acc.toFixed(0)}%</span> / ${r.be.toFixed(0)}%` : '—';
+  const money = (x, n) => n ? `<span style="color:${col(x)};white-space:nowrap;">${fmtCOP(x)}</span>` : '—';
+  const mk = (r) => r.n ? `${r.w}-${r.l} · ${money(r.pl, r.n)}` : '—';
+  const best = (a, b) => (!a.n || !b.n) ? '' : a.per1k > b.per1k ? 'you' : b.per1k > a.per1k ? 'mod' : '';
+  const win = best(all.you, all.mod);
+  const star = (who) => win === who ? ' 🏆' : '';
+  const row = (lbl, a, b, strong) => `<div class="bt-row" style="grid-template-columns:1.3fr 1fr 1fr;${strong ? 'background:var(--surface-low);' : ''}">
+      <div style="${mono}color:var(--outline);">${lbl}</div><div style="${mono}${strong ? 'font-weight:700;' : ''}">${a}</div><div style="${mono}${strong ? 'font-weight:700;' : ''}">${b}</div></div>`;
+
+  el.innerHTML = `
+    <div class="bt-table-wrap">
+      <div class="bt-table-header" style="grid-template-columns:1.3fr 1fr 1fr;">
+        <div>Desde ${fmtDate(first)} · ${D.size} día${D.size > 1 ? 's' : ''}</div><div>Tú${star('you')}</div><div>Modelo a ciegas${star('mod')}</div>
+      </div>
+      ${row('Apuestas resueltas', all.you.n, all.mod.n)}
+      ${row('Récord', rec(all.you), rec(all.mod))}
+      ${row('Acierto / mínimo', acc(all.you), acc(all.mod))}
+      ${row('P&amp;L ($5.000 fijo)', money(all.you.pl, all.you.n), money(all.mod.pl, all.mod.n))}
+      ${row('Por cada $1.000 apostados', money(all.you.per1k, all.you.n), money(all.mod.per1k, all.mod.n), true)}
+      ${row('Moneyline', mk(ml.you), mk(ml.mod))}
+      ${row('Over/Under', mk(ou.you), mk(ou.mod))}
+      ${row('Pendientes', youPend, modPend)}
+    </div>
+    <div class="apd-sub" style="margin-top:8px;">"Por cada $1.000 apostados" es la comparación justa: no depende de cuántas apuestas hizo cada uno. Solo cuenta días con picks del modelo registrados. ${histoLine}</div>`;
+}
+
+// Partido a partido: dónde coinciden, dónde se separan
+function renderCoincidences(allBets) {
+  const D = cmpDates();
+  const mono = "font-family:'JetBrains Mono',monospace;font-size:11px;";
+  const col = (x) => x >= 0 ? 'var(--win)' : 'var(--lose)';
+  if (!D.size) return '';
+  const mE = {}; modelEntries().forEach(e => { mE[e.key] = e; });
+  const cases = { same: [], opp: [], onlyYou: [], onlyMod: [] };
+  let noRecord = 0;
+  const used = new Set();
+  allBets.filter(g => D.has(g.date)).forEach(g => {
+    const k = betKey(g), e = mE[k];
+    used.add(k);
+    if (!e) { noRecord++; return; }
+    if (!e.plays) { if (isRes(g.ganada)) cases.onlyYou.push({ g }); return; }
+    if (e.side === betSide(g)) { if (isRes(g.ganada)) cases.same.push({ g, e }); }
+    else if (isRes(g.ganada) && isRes(e.res)) cases.opp.push({ g, e });
+  });
+  Object.values(mE).forEach(e => { if (e.plays && !used.has(e.key) && isRes(e.res)) cases.onlyMod.push({ e }); });
+
+  const you = (L) => { if (!L.length) return '—'; const w = L.filter(x => x.g.ganada === 'SI').length;
+    const pl = L.reduce((a, x) => a + betPL(x.g), 0); return `${w}-${L.length - w} · <span style="color:${col(pl)};white-space:nowrap;">${fmtCOP(pl)}</span>`; };
+  const mod = (L) => { if (!L.length) return '—'; const w = L.filter(x => x.e.res === 'SI').length;
+    const pl = L.reduce((a, x) => a + mPL(x.e, false), 0); return `${w}-${L.length - w} · <span style="color:${col(pl)};white-space:nowrap;">${fmtCOP(pl)}</span>`; };
+  const cols = '1.6fr 44px 1fr 1fr';
+  const row = (lbl, hint, L, a, b) => `<div class="bt-row" style="grid-template-columns:${cols};">
+      <div style="${mono}">${lbl}<br><small style="color:var(--outline);font-size:9px;">${hint}</small></div>
+      <div style="${mono}">${L.length}</div><div style="${mono}">${a}</div><div style="${mono}">${b}</div></div>`;
+  return `
+    <div class="bt-table-wrap">
+      <div class="bt-table-header" style="grid-template-columns:${cols};">
+        <div>Partido a partido</div><div>N</div><div>Tú</div><div>Modelo</div>
+      </div>
+      ${row('Los dos jugaron lo mismo', 'mismo equipo o mismo lado del O/U', cases.same, you(cases.same), mod(cases.same))}
+      ${row('Lados opuestos', 'uno contra el otro', cases.opp, you(cases.opp), mod(cases.opp))}
+      ${row('Solo tú', 'el modelo dijo "no juega"', cases.onlyYou, you(cases.onlyYou), '<span style="color:var(--outline);">no jugó</span>')}
+      ${row('Solo el modelo', 'tú no apostaste ese partido', cases.onlyMod, '<span style="color:var(--outline);">no jugaste</span>', mod(cases.onlyMod))}
+    </div>
+    <div style="${mono}font-size:10px;color:var(--outline);margin-top:6px;">"Solo tú" dice si tu criterio suma cuando el modelo no ve valor; "Solo el modelo", si te pierdes algo al no seguirlo.${noRecord ? ` ${noRecord} apuesta${noRecord > 1 ? 's' : ''} tuya${noRecord > 1 ? 's' : ''} sin pick del modelo registrado no entra${noRecord > 1 ? 'n' : ''} aquí.` : ''}</div>`;
+}
+
+// Balance por día de cada uno (solo días comparables)
+function dailyBalances(allBets) {
+  const D = cmpDates(), out = {};
+  const get = (d) => out[d] || (out[d] = { you: 0, mod: 0, modU: 0, any: false });
+  allBets.filter(g => D.has(g.date) && isRes(g.ganada)).forEach(g => { const x = get(g.date); x.you += betPL(g); x.any = true; });
+  modelEntries().filter(e => e.plays && isRes(e.res)).forEach(e => { const x = get(e.date); x.mod += mPL(e, false); x.modU += mPL(e, true); x.any = true; });
+  return out;
+}
+
+let apDaySel = ''; // día elegido en el resumen ('' = último día con apuestas resueltas)
+
+// Resumen de un día: tus apuestas y lo que hizo el modelo en todos los partidos de ese día
+function renderDayBox(allBets) {
+  const box = document.getElementById('ap-day-box');
+  if (!box) return;
+  const dates = [...new Set(allBets.map(g => g.date))].sort().reverse();
+  if (!dates.length) { box.innerHTML = ''; return; }
+  const isRes = g => g.ganada === 'SI' || g.ganada === 'NO';
+  const lastResolved = dates.find(d => allBets.some(g => g.date === d && isRes(g))) || dates[0];
+  const day = dates.includes(apDaySel) ? apDaySel : lastResolved;
+
+  const list = allBets.filter(g => g.date === day);
+  const w = list.filter(g => g.ganada === 'SI').length;
+  const l = list.filter(g => g.ganada === 'NO').length;
+  const pend = list.length - w - l;
+  const bal = list.reduce((a, g) => a + (betPL(g) || 0), 0);
+  const col = (x) => x >= 0 ? 'var(--win)' : 'var(--lose)';
+
+  // Modelo ese día (todos los partidos registrados), a $5.000 fijos
+  let mw = 0, ml = 0, mbal = 0;
+  modelPicks.filter(r => r.date === day).forEach(r => ['ml', 'ou'].forEach(k => {
+    const m = r[k];
+    if (!m || !m.units) return;
+    const res = resolveModelPick(r, k);
+    if (res === 'SI') { mw++; mbal += STAKE_SIMPLE * (m.cuota - 1); }
+    else if (res === 'NO') { ml++; mbal -= STAKE_SIMPLE; }
+  }));
+
+  const isLast = day === lastResolved && !apDaySel;
+  const label = isLast ? `Tu último día de apuestas (${fmtDate(day)})` : `Tu día ${fmtDate(day)}`;
+  const main = (w + l)
+    ? `${label}: ganaste <b>${w}</b>, perdiste <b>${l}</b> · balance <b style="color:${col(bal)};white-space:nowrap;">${fmtCOP(bal)}</b>`
+    : `${label}: todavía no hay apuestas resueltas`;
+  const extra = [
+    pend ? `${pend} pendiente${pend > 1 ? 's' : ''}` : '',
+    (w + l) ? `acierto ${(w / (w + l) * 100).toFixed(0)}%` : '',
+    (mw + ml) ? `modelo ese día: ${mw}-${ml} · <span style="color:${col(mbal)};">${fmtCOP(mbal)}</span>` : 'modelo ese día: sin jugadas resueltas',
+  ].filter(Boolean).join(' · ');
+
+  // Quién ganó el día y días ganados en total (solo días con picks del modelo)
+  const DB = dailyBalances(allBets);
+  let dY = 0, dM = 0, dE = 0;
+  Object.values(DB).filter(x => x.any).forEach(x => { if (x.you > x.mod) dY++; else if (x.mod > x.you) dM++; else dE++; });
+  const today = DB[day];
+  const dayWinner = !today || !today.any ? ''
+    : today.you > today.mod ? '🏆 Ganaste tú el día' : today.mod > today.you ? '🤖 Ganó el modelo el día' : '🤝 Empate';
+  const daysLine = (dY + dM + dE) ? `Días ganados: tú ${dY} · modelo ${dM}${dE ? ` · empates ${dE}` : ''}` : '';
+
+  box.innerHTML = `<div class="apd-box">
+    <div class="apd-head">
+      <div class="apd-title">Resumen del día</div>
+      <select class="search-input" style="width:auto;" onchange="apDaySel=this.value;renderApuestas()">
+        <option value="" ${!apDaySel ? 'selected' : ''}>Último día</option>
+        ${dates.map(d => `<option value="${d}" ${apDaySel === d ? 'selected' : ''}>${fmtDate(d)}</option>`).join('')}
+      </select>
+    </div>
+    <div class="apd-main">${main}</div>
+    <div class="apd-sub">${extra}</div>
+    ${dayWinner || daysLine ? `<div class="apd-sub" style="color:var(--hairline);font-weight:700;">${[dayWinner, daysLine].filter(Boolean).join(' · ')}</div>` : ''}
+  </div>`;
+}
+
 function renderApuestas() {
   const q = (document.getElementById('ap-search').value || '').toLowerCase();
   const filter = document.getElementById('ap-filter').value;
   const allBets = getBetGames();
+  renderDayBox(allBets);
+
+  // Filtro de fecha del historial (opciones = días con apuestas)
+  const dateSel = document.getElementById('ap-date');
+  const dateVal = dateSel ? dateSel.value : '';
+  if (dateSel) {
+    const ds = [...new Set(allBets.map(g => g.date))].sort().reverse();
+    dateSel.innerHTML = `<option value="">Todas las fechas</option>` +
+      ds.map(d => `<option value="${d}" ${d === dateVal ? 'selected' : ''}>${fmtDate(d)}</option>`).join('');
+  }
 
   let filteredBets = allBets.filter(g => !q || g.local.toLowerCase().includes(q) || g.away.toLowerCase().includes(q));
+  if (dateVal) filteredBets = filteredBets.filter(g => g.date === dateVal);
   filteredBets = filteredBets.filter(g => {
     if (filter === 'won') return g.ganada === 'SI';
     if (filter === 'lost') return g.ganada === 'NO';
@@ -3298,44 +3523,10 @@ function renderApuestas() {
   filteredBets.sort((a,b) => a.date < b.date ? 1 : -1);
 
   const resolved = allBets.filter(g => g.ganada === 'SI' || g.ganada === 'NO');
-  const pending  = allBets.filter(g => g.ganada !== 'SI' && g.ganada !== 'NO');
-
-  const you = summarize(resolved, g => g.cuota, g => g.ganada === 'SI', betPL);
-  const modelResolved = allBets.filter(g => g.m && g.m.plays && g.m.cuota && (g.modelGanada === 'SI' || g.modelGanada === 'NO'));
-  const mod  = summarize(modelResolved, g => g.m.cuota, g => g.modelGanada === 'SI', g => modelPL(g, false));
-  const modU = modelResolved.reduce((s, g) => s + modelPL(g, true), 0);
-
   const plColor = (x) => x >= 0 ? 'var(--win)' : 'var(--lose)';
-  document.getElementById('ap-metrics').innerHTML = `
-    <div class="bt-metric">
-      <div class="bt-metric-label">Tú · P&amp;L</div>
-      <div class="bt-metric-value" style="color:${plColor(you.pl)};">${fmtCOP(you.pl)}</div>
-      <div class="bt-metric-sub">${you.n} resueltas · ${you.w}W – ${you.n - you.w}L</div>
-    </div>
-    <div class="bt-metric">
-      <div class="bt-metric-label">Tú · Acierto</div>
-      <div class="bt-metric-value">${you.n ? you.acc.toFixed(1) + '%' : '—'}</div>
-      <div class="bt-metric-sub">${you.n ? `mínimo para no perder: ${you.be.toFixed(1)}%` : 'sin apuestas resueltas'}</div>
-    </div>
-    <div class="bt-metric">
-      <div class="bt-metric-label">Modelo · P&amp;L</div>
-      <div class="bt-metric-value" style="color:${plColor(mod.pl)};">${fmtCOP(mod.pl)}</div>
-      <div class="bt-metric-sub">${mod.n} jugadas · ${mod.n ? accLine(mod) : 'sin jugadas resueltas'}<br>con sus unidades: <span style="color:${plColor(modU)};">${fmtCOP(modU)}</span></div>
-    </div>
-    <div class="bt-metric">
-      <div class="bt-metric-label">Pendientes</div>
-      <div class="bt-metric-value">${pending.length}</div>
-      <div class="bt-metric-sub">esperando resultado</div>
-    </div>
-  `;
+  renderCompare(allBets);
 
-  // ── Tú vs modelo y por confianza ──
-  const agreeL = resolved.filter(g => g.agree === true);
-  const disL   = resolved.filter(g => g.agree === false && (g.modelGanada === 'SI' || g.modelGanada === 'NO'));
-  const rAgree = summarize(agreeL, g => g.cuota, g => g.ganada === 'SI', betPL);
-  const rDisYou = summarize(disL, g => g.cuota, g => g.ganada === 'SI', betPL);
-  const disModelW = disL.filter(g => g.modelGanada === 'SI').length;
-
+  // ── Partido a partido y por confianza ──
   const confRows = [3, 2, 1, null].map(c => {
     const list = resolved.filter(g => (g.confianza || null) === c);
     if (c === null && !list.length) return '';
@@ -3349,23 +3540,7 @@ function renderApuestas() {
   }).join('');
 
   document.getElementById('ap-breakdown').innerHTML = `
-    <div class="bt-table-wrap">
-      <div class="bt-table-header" style="grid-template-columns:1.2fr 60px 1.8fr 100px;">
-        <div>Tú vs modelo</div><div>N</div><div>Acierto</div><div>Tu P&amp;L</div>
-      </div>
-      <div class="bt-row" style="grid-template-columns:1.2fr 60px 1.8fr 100px;">
-        <div style="font-family:'JetBrains Mono',monospace;font-size:11px;">Elegiste lo mismo que el modelo</div>
-        <div style="font-family:'JetBrains Mono',monospace;font-size:11px;">${rAgree.n}</div>
-        <div style="font-family:'JetBrains Mono',monospace;font-size:11px;">${accLine(rAgree)}</div>
-        <div style="font-family:'JetBrains Mono',monospace;font-size:11px;color:${plColor(rAgree.pl)};">${rAgree.n ? fmtCOP(rAgree.pl) : '—'}</div>
-      </div>
-      <div class="bt-row" style="grid-template-columns:1.2fr 60px 1.8fr 100px;">
-        <div style="font-family:'JetBrains Mono',monospace;font-size:11px;">Fuiste contra el modelo</div>
-        <div style="font-family:'JetBrains Mono',monospace;font-size:11px;">${rDisYou.n}</div>
-        <div style="font-family:'JetBrains Mono',monospace;font-size:11px;">${rDisYou.n ? `tú ${rDisYou.w} – modelo ${disModelW}` : 'sin casos todavía'}</div>
-        <div style="font-family:'JetBrains Mono',monospace;font-size:11px;color:${plColor(rDisYou.pl)};">${rDisYou.n ? fmtCOP(rDisYou.pl) : '—'}</div>
-      </div>
-    </div>
+    ${renderCoincidences(allBets)}
     <div class="bt-table-wrap" style="margin-top:16px;">
       <div class="bt-table-header" style="grid-template-columns:1.2fr 60px 1.8fr 100px;">
         <div>Por confianza</div><div>N</div><div>Acierto</div><div>P&amp;L</div>
@@ -3377,17 +3552,15 @@ function renderApuestas() {
 
   renderModelAllGames();
 
-  // ── Curvas de P&L acumulado: tú, modelo plano y modelo con unidades ──
-  const sortedResolved = [...resolved].sort((a,b) =>
-    a.date !== b.date ? (a.date < b.date ? -1 : 1) : ((a.createdAt || '') < (b.createdAt || '') ? -1 : 1));
+  // ── Curvas por día: tú vs modelo a ciegas (solo días con picks del modelo) ──
+  const DBc = dailyBalances(allBets);
+  const days = Object.keys(DBc).filter(d => DBc[d].any).sort();
   let rYou = 0, rMod = 0, rModU = 0;
   const curveLabels = ['Inicio'];
   const dYou = [0], dMod = [0], dModU = [0];
-  sortedResolved.forEach(g => {
-    rYou += betPL(g);
-    rMod += modelPL(g, false) || 0;
-    rModU += modelPL(g, true) || 0;
-    curveLabels.push(fmtDate(g.date));
+  days.forEach(d => {
+    rYou += DBc[d].you; rMod += DBc[d].mod; rModU += DBc[d].modU;
+    curveLabels.push(fmtDate(d));
     dYou.push(Math.round(rYou)); dMod.push(Math.round(rMod)); dModU.push(Math.round(rModU));
   });
 
@@ -3397,11 +3570,12 @@ function renderApuestas() {
     type: 'line',
     data: { labels: curveLabels, datasets: [
       { label: 'Tú', data: dYou, borderColor: '#5200ff', backgroundColor: 'rgba(82,0,255,0.08)', fill: true, tension: 0.3, pointRadius: 0, borderWidth: 2 },
-      { label: 'Modelo ($5.000 fijo)', data: dMod, borderColor: '#e67e22', fill: false, tension: 0.3, pointRadius: 0, borderWidth: 2 },
-      { label: 'Modelo (con unidades)', data: dModU, borderColor: '#e67e22', borderDash: [5, 4], fill: false, tension: 0.3, pointRadius: 0, borderWidth: 1.5 },
+      { label: 'Modelo a ciegas ($5.000 fijo)', data: dMod, borderColor: '#e67e22', fill: false, tension: 0.3, pointRadius: 2, borderWidth: 2 },
+      { label: 'Modelo con unidades', data: dModU, borderColor: '#e67e22', borderDash: [5, 4], fill: false, tension: 0.3, pointRadius: 0, borderWidth: 1.5 },
     ]},
     options: {
       responsive: true,
+      maintainAspectRatio: false,
       plugins: {
         legend: { display: true, labels: { boxWidth: 12, font: { size: 10 } } },
         tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${fmtCOP(c.parsed.y)}` } },
@@ -3412,6 +3586,8 @@ function renderApuestas() {
       }
     }
   });
+
+  apBankrollChart.setDatasetVisibility(2, false); apBankrollChart.update('none'); // 'con unidades' se activa desde la leyenda
 
   // ── Tabla ──
   const cols = '74px 1fr 1fr 80px 52px 44px 1.1fr 70px 90px';
@@ -4297,9 +4473,12 @@ function renderModelAllGames() {
 
   el.innerHTML = `
     <div style="${mono}color:var(--outline);">Se registra con el botón de Predicción (con tus cuotas) o con el botón del día. ${modelPicks.length} partidos registrados · ${pendingN} pendientes de resultado.</div>
-    ${table('ml', 'Moneyline')}
-    ${table('ou', 'Over/Under')}
-    <div style="${mono}font-size:10px;color:var(--outline);margin-top:10px;">Si "No juega" acierta igual o más que "Cuando apuesta", el filtro del modelo no está eligiendo bien. Si las filas de más unidades aciertan más, sus unidades tienen sentido.</div>
+    <details style="margin-top:12px;">
+      <summary style="${mono}cursor:pointer;color:var(--outline);">Detalle del modelo por nivel de unidades · ¿elige bien cuándo jugar?</summary>
+      ${table('ml', 'Moneyline')}
+      ${table('ou', 'Over/Under')}
+      <div style="${mono}font-size:10px;color:var(--outline);margin-top:10px;">Si "No juega" acierta igual o más que "Cuando apuesta", el filtro del modelo no está eligiendo bien. Si las filas de más unidades aciertan más, sus unidades tienen sentido.</div>
+    </details>
     ${picksList()}`;
 }
 
