@@ -8560,7 +8560,10 @@ function cupBracket(src, S) {
   ['Este', 'Oeste'].forEach(cf => {
     const s = S.seeds[cf], qf = [[s[0], s[3]], [s[1], s[2]]].map(([h, a]) => ({ home: h.team, away: a.team, hs: h.seed, as: a.seed, g: cupKoGame(src, h.team, a.team, 'qf') }));
     const w = qf.map(m => cupWinner(m.g));
-    const sf = { home: w[0], away: w[1], g: w[0] && w[1] ? cupKoGame(src, w[0], w[1], 'sf') : null };
+    // En semis es local el ganador con mejor siembra de grupos (número más bajo)
+    const ws = qf.map((m, i) => w[i] ? (w[i] === m.home ? m.hs : m.as) : 99);
+    const [h, a] = ws[1] < ws[0] ? [w[1], w[0]] : [w[0], w[1]];
+    const sf = { home: h, away: a, g: h && a ? cupKoGame(src, h, a, 'sf') : null };
     out[cf] = { qf, sf, champ: cupWinner(sf.g) };
   });
   out.final = cupFinal;
