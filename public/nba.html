@@ -7216,8 +7216,9 @@ const pstep = (t, fps = 12) => Math.floor(t * fps) / fps; // movimiento "a salto
 const PXV = 1.4; // segundo en que arranca el gráfico de cada dato
 const PXDUR = { cover: 3.75, card: 5, outro: 3.75 }; // a 96 BPM (tiempo = 0,625 s): todo cae en un tiempo de la música
 const PXBEAT = 60 / 96;
+const PXGIFT = 2 * PXBEAT; // Reyes: lo que dura el cofre antes de cada dato
 let PXCOVER = 2; // portada: 2 = gancho + elige tu equipo (la única en uso); 0 balón y 1 arcade quedan de respaldo
-const pxSlides = slides => slides.map(s => ({ ...s, dur: s.kind === 'cover' && s.previa ? (s.zero ? 12 : 8) * PXBEAT : s.kind === 'cover' && s.tabla ? 8 * PXBEAT : s.kind === 'cover' && PXCOVER === 2 ? (s.copa ? 18 : 12) * PXBEAT : (PXDUR[s.kind] || s.dur) }));
+const pxSlides = slides => slides.map(s => ({ ...s, dur: s.kind === 'cover' && s.previa ? (s.zero ? 12 : 8) * PXBEAT : s.kind === 'cover' && s.tabla ? 8 * PXBEAT : s.kind === 'cover' && PXCOVER === 2 ? (s.copa ? 18 : 12) * PXBEAT : (PXDUR[s.kind] || s.dur) + (s.gift ? PXGIFT : 0) }));
 const pclamp = x => Math.max(0, Math.min(1, x));
 
 // Balón de 8×8
@@ -7238,6 +7239,7 @@ function pviz(c, it, t, col, R = { x: PX.S.l, y: 190, W: PX.S.r - PX.S.l }) {
   const y0 = R.y, W = R.W, L = R.x, RR = R.x + R.W, per = Math.floor((W + 2) / 10);
   const nums = (it.soc.foot.match(/(\d+)-(\d+)/) || []).slice(1).map(Number);
   const typ = it.type;
+  if (it.viz) { pxVizEsp(c, it, t, col, R); return; }
   if (it.manual) {
     if (it.night || !it.player || t < 0.6) return; // la camiseta solo si el dato es de un jugador
     const cc = curioSocialColors(it.dot), num = /^\d{1,2}$/.test(it.soc.big) ? it.soc.big : null, pop = t < 0.75 ? -3 : 0;
@@ -7333,6 +7335,36 @@ function pviz(c, it, t, col, R = { x: PX.S.l, y: 190, W: PX.S.r - PX.S.l }) {
   const bx = L + Math.round(pclamp((t - 0.4) / 2) * (W - 8)), by = y0 + 20 - Math.round(Math.abs(Math.sin(pstep(t) * 5)) * 18);
   pball(c, bx, by - 8, 2); prect(c, L, y0 + 29, W, 1, col.text);
 }
+// Gráficos de "Hoy se juega" y de las fechas especiales
+const PXVIZ_H = { vs: 42, mudanza: 58, rank: 36, barras: 40, trofeo: 40 };
+function pxVizEsp(c, it, t, col, R) {
+  if (t < 0.6) return;
+  const V = it.viz, mid = R.x + R.W / 2, y0 = R.y, g = pclamp((pstep(t) - 0.6) / 0.4);
+  // camiseta sobre un recuadro oscuro: se ve aunque sea del mismo color que el fondo
+  const jer = (tm, x, y, lab) => { const k = curioSocialColors(tm); prect(c, x - 3, y - 2, 30, lab ? 44 : 28, PXC.ink); pjersey(c, Math.round(x), y, k.bg, k.accent, PXC.ink, null, 2); if (lab) ptext(c, pxAbbr(tm), x + 12, y + 32, 8, '#ffffff', 'center'); };
+  if (V.k === 'vs') {
+    const off = Math.round((1 - g) * 30);
+    jer(V.a, mid - 46 - off, y0, true); jer(V.b, mid + 22 + off, y0, true);
+    if (g >= 1) ptext(c, 'VS', mid, y0 + 14, 8, col.accent, 'center');
+  } else if (V.k === 'mudanza') {
+    V.rows.forEach(([a, b, who], i) => {
+      const y = y0 + i * 30, p = pclamp((pstep(t) - 0.6 - i * 0.6) / 0.8); if (t < 0.6 + i * 0.6) return;
+      jer(a, R.x + 3, y, false); jer(b, R.x + R.W - 27, y, false);
+      ptext(c, who, mid, y + 3, 8, col.text, 'center');
+      const x1 = R.x + 36, x2 = R.x + R.W - 38, xe = x1 + Math.round((x2 - x1) * p);
+      for (let x = x1; x < xe; x += 6) prect(c, x, y + 17, 4, 2, col.accent);
+      prect(c, xe, y + 15, 2, 6, col.accent); prect(c, xe + 2, y + 16, 2, 4, col.accent); prect(c, xe + 4, y + 17, 2, 2, col.accent);
+    });
+  } else if (V.k === 'rank') {
+    V.rows.forEach((l, i) => { if (t < 0.6 + i * 0.3) return; const me = i === V.me, y = y0 + i * 12; if (me) pbox(c, R.x, y, R.W, 12, col.accent); ptext(c, l, R.x + 4, y + 2, 8, me ? col.bg : col.text); });
+  } else if (V.k === 'barras') {
+    const mx = Math.max(...V.rows.map(r => r[1])), q = pclamp((t - 0.6) / 1.0);
+    V.rows.forEach(([l, v], i) => { const y = y0 + i * 14, bx = R.x + 38, w = Math.max(2, Math.round((R.W - 38 - 28) * v / mx * q)); ptext(c, l, R.x, y + 1, 8, col.text); pbox(c, bx, y, w, 10, i === V.me ? col.accent : PXC.gray); ptext(c, String(Math.round(v * q)), R.x + R.W, y + 1, 8, col.text, 'right'); });
+  } else if (V.k === 'trofeo') {
+    pxBigTrophy(c, Math.round(mid - 18), y0 + 4 - Math.round((1 - g) * 10), 4, '#ffd23f');
+    for (let i = 0; i < 14; i++) if ((Math.floor(t * 6) + i) % 3) prect(c, R.x + Math.floor(pxRand(i + 3) * R.W), y0 + Math.floor(pxRand(i + 31) * 40), 2, 2, ['#ffd23f', '#ffffff', '#f58426'][i % 3]);
+  }
+}
 // Textos del estilo pixel: cortos y sin repetir lo que ya dicen la etiqueta, el gráfico o el pie
 function pxHead(it) {
   if (it.manual) return it.soc.head; // lo escrito a mano se respeta tal cual
@@ -7414,6 +7446,7 @@ function pxType(c, lines, x, y, lh, t, t0, dur, colr, align = 'left') {
   });
 }
 function pxFoot(it) {
+  if (it.xf) return it.xf; // pie escrito: equipo, hora o fecha, y rival
   if (it.night) return { team: 'NBA', score: '', rival: 'Toda la liga' }; // los equipos ya salen en el gráfico
   if (it.season || it.liga) return { team: curioShort(it.dot), score: (it.soc.foot.match(/\d+-\d+/) || [''])[0], rival: 'temporada' };
   const team = curioShort(it.dot), f = it.soc.foot;
@@ -7441,6 +7474,7 @@ function pxFooter(c, it, col, y) {
 // Alto real que ocupa el gráfico de cada tipo (para que el resto se acomode y no queden huecos)
 function pxVizH(it, W = PX.S.r - PX.S.l) {
   const typ = it.type;
+  if (it.viz) return PXVIZ_H[it.viz.k];
   if (it.manual) return it.night || !it.player ? 0 : 42;
   if (it.night) return Math.ceil(it.nightTeams.length / Math.max(1, Math.floor(W / 28))) * 42 - 2;
   if (it.season) { const V = it.seasonViz, per = Math.floor((W + 2) / 10); return V.kind === 'bars' ? 26 : Math.min(3, Math.ceil((V.W + V.L) / per)) * 10 - 2; }
@@ -7474,7 +7508,7 @@ const pxHeadH = n => n ? (n - 1) * 12 + 8 : 0, pxCtxH = n => n ? (n - 1) * 11 + 
 
 function pxCardA(c, s, it, t, col) { // Clásico: alineado a la izquierda, de arriba abajo
   const { S } = PX, cw = S.r - S.l;
-  ptext(c, s.previaVideo || (s.it && s.it.previa) ? 'HOY' : 'LA JORNADA', S.l, S.t, 8, col.text); ptext(c, `${s.n}/${s.of}`, S.r, S.t, 8, col.text, 'right');
+  ptext(c, it.esp ? 'TOP 5' : s.previaVideo || (s.it && s.it.previa) ? 'HOY' : 'LA JORNADA', S.l, S.t, 8, col.text); ptext(c, `${s.n}/${s.of}`, S.r, S.t, 8, col.text, 'right');
   const sz = pxNumSize(c, it), head = pwrap(c, pxHead(it), cw, 8, 3), ctx = pxCtx(it) ? pwrap(c, pxCtx(it), cw, 8, 3) : [];
   const vt = pxVizTop(it), vh = pxVizH(it);
   pxStack(56, 216, [
@@ -7844,6 +7878,7 @@ function pixelDrawSlide(c, s, t, st) {
   const { w, h } = PX;
   st = st || { pal: PXPAL[0], coverV: 0, shift: 0 };
   if (s.kind === 'card') {
+    if (s.gift) { if (t < PXGIFT) { pxGiftIntro(c, s, t, st.pal); return; } t -= PXGIFT; }
     const it = s.it, col = it.night || it.cup || it.tabla ? { bg: st.pal.bg, text: st.pal.fg, accent: st.pal.hi, dim: st.pal.dim } : curioSocialColors(it.dot);
     prect(c, 0, 0, w, h, col.bg);
     if (it.tablaWeek) pxTablaWeekCard(c, s, it, t, col);
@@ -7925,7 +7960,7 @@ function pixelDrawAt(big, small, slides, time) {
   // Marca de agua mínima en las tarjetas: @usuario abajo a la derecha, más pequeño que el texto pixel
   // (se dibuja ya en alta resolución), justo debajo de la zona segura y a la izquierda de los botones de la app
   const hd = (typeof CURIO_SOCIAL !== 'undefined' && CURIO_SOCIAL.HANDLE) || '', sl = slides[idx];
-  if (hd && sl.kind === 'card' && b < 0) {
+  if (hd && sl.kind === 'card' && b < 0 && !(sl.gift && local < PXGIFT)) {
     const col = sl.it.night || sl.it.cup || sl.it.tabla ? { text: st.pal.fg } : curioSocialColors(sl.it.dot);
     B.save(); B.globalAlpha = 0.55; B.font = "16px 'Press Start 2P'"; B.fillStyle = col.text; B.textAlign = 'right'; B.textBaseline = 'top';
     B.fillText(hd.startsWith('@') ? hd : '@' + hd, PX.S.r * PX.s, PX.S.b * PX.s + 22); B.restore();
@@ -7963,10 +7998,24 @@ const PXTHEMES = [
     drums: { kick: [0, 7, 10], snare: [4, 12], ghost: [15], hats: 'all', hatV: 0.03 },
     final: [64, 67, 71, 74], finalRoot: 40 },
 ];
+// Temas de fechas especiales: no entran en la rotación. mel = melodía [nota MIDI (0 = silencio), semicorcheas]
+const PXTHEMES_ESP = [
+  { id: 'navidad', name: 'Jingle Bells', // 1857, dominio público
+    chords: [[60, 64, 67], [60, 64, 67], [53, 57, 60], [55, 59, 62]], roots: [36, 36, 41, 43],
+    bass: { steps: [0, 4, 8, 12], oct: [4, 12], wave: 'triangle', v: 0.1, len: 2 }, arp: { steps: [2, 6, 10, 14], pat: [0, 1, 2, 1], oct: 0, wave: 'square', v: 0.012, len: 0.8 },
+    drums: { kick: [0, 8], snare: [4, 12], hats: [0, 2, 4, 6, 8, 10, 12, 14], hatV: 0.045, soft: true }, final: [60, 64, 67, 72], finalRoot: 48,
+    mel: [[76,2],[76,2],[76,4],[76,2],[76,2],[76,4],[76,2],[79,2],[72,3],[74,1],[76,8],[77,2],[77,2],[77,3],[77,1],[77,2],[76,2],[76,2],[76,1],[76,1],[76,2],[74,2],[74,2],[76,2],[74,4],[79,4]] },
+  { id: 'ano', name: 'Auld Lang Syne', // 1788, dominio público. Primer compás: silencio y anacrusa
+    chords: [[60, 64, 67], [60, 64, 67], [55, 59, 62], [60, 64, 67], [53, 57, 60], [60, 64, 67], [55, 59, 62], [53, 57, 60]], roots: [36, 36, 43, 36, 41, 36, 43, 41],
+    bass: { steps: [0, 4, 8, 12], oct: [8], wave: 'triangle', v: 0.1, len: 2.4 }, arp: { steps: [2, 6, 10, 14], pat: [0, 1, 2, 1], oct: 0, wave: 'square', v: 0.012, len: 0.8 },
+    drums: { kick: [0, 8, 10], snare: [4, 12], hats: [0, 2, 4, 6, 8, 10, 12, 14], hatV: 0.035, soft: true }, final: [60, 64, 67, 72], finalRoot: 48,
+    intro: 12, mel: [[67,4],[72,6],[72,2],[72,4],[76,4],[74,6],[72,2],[74,4],[76,4],[72,6],[72,2],[76,4],[79,4],[81,12],[81,4],[79,6],[76,2],[76,4],[72,4],[74,6],[72,2],[74,4],[76,4],[72,6],[69,2],[69,4],[67,4],[72,12]] },
+];
 let PXMUSIC = null; // null = rota con la fecha; o el id de un tema fijo
 // Rotación por fecha (también en noches tranquilas); no va amarrada a la paleta de colores
 function pxThemeAuto(slides) {
-  const cover = slides.find(x => x.kind === 'cover') || {}, d = pxDay(cover);
+  const cover = slides.find(x => x.kind === 'cover') || {}, d = pxDay(cover), esp = cover.special && PXTHEMES_ESP.find(x => x.id === cover.special.theme);
+  if (esp) return esp;
   return PXTHEMES[(d * 3 + 2 * Math.floor(d / PXTHEMES.length)) % PXTHEMES.length]; // nunca el mismo tema dos días seguidos
 }
 function pxTheme(slides) {
@@ -7999,6 +8048,13 @@ function pxSfx(ac) {
   return {
     // Música de fondo: 96 BPM, Am–F–C–G. `off` corre el compás para que los datos entren en el tiempo 1.
     music: (total, off, th) => {
+      if (th.mel) { // melodía a dos voces, con volumen propio
+        const bus = ac.createGain(); bus.gain.value = 0.83; bus.connect(musicBus);
+        for (let k = 0, m = (th.intro || 0) * PXBEAT / 4; m - off < total - 0.1; k++) {
+          const [n, l] = th.mel[k % th.mel.length], d = l * PXBEAT / 4, t = m - off; m += d;
+          if (n && t >= 0) { const e = Math.min(d, total - t) * 0.9; tone(t, mf(n), e, { type: 'square', v: 0.034, bus }); tone(t, mf(n + 12), e, { type: 'triangle', v: 0.03, bus }); }
+        }
+      }
       const beat = 60 / 96, s16 = beat / 4, bar = beat * 4, has = (list, st) => list === 'all' || (list || []).includes(st);
       for (let m = 0; ; m += s16) {
         const t = m - off; if (t >= total - 0.05) break; if (t < 0) continue;
@@ -8086,6 +8142,7 @@ function pxSchedule(fx, slides) {
       fx.ding(T + 0.5);
     } else if (s.kind === 'card') {
       const it = s.it, typ = it.type;
+      if (s.gift) { fx.tick(T + 0.35, 0.2); fx.tick(T + 0.5, 0.5); fx.jingle(T + 0.65); T += PXGIFT; }
       fx.ding(T + 1.0);
       const V = T + PXV - 0.6; // tiempo cero del gráfico
       if (it.tablaWeek) { fx.levelUp(T + 0.7); fx.error(T + 1.9); }
@@ -8112,7 +8169,7 @@ function pxSchedule(fx, slides) {
       for (let k = 0; k < 3; k++) fx.count(T + (2 + k) * PXBEAT, false);
       fx.finale(T + 5 * PXBEAT, pxTheme(slides));
     }
-    T += s.dur;
+    T += s.dur - (s.gift ? PXGIFT : 0);
   });
 }
 function pxTrSounds(fx, slides) {
@@ -8990,11 +9047,42 @@ function pxTablaOutro(c, s, t, P) {
 //  + datos de toda la liga para completar.
 // ════════════════════════════════════════════════════
 const PREVIA = {
-  // Fechas especiales: título y paleta propios en la portada
-  special: { '12-25': { title: 'NAVIDAD', snow: true, pal: { name: 'navidad', bg: '#0b2a1a', fg: '#fff6e8', hi: '#ff4d4d', dim: '#8fb59a', star: '#e8f4ff' } } },
+  // Fechas especiales ('MM-DD' = todos los años; 'AAAA-MM-DD' = solo ese día). El diseño de cada una se elige con `id`.
+  //   hours: hora de Colombia de cada partido, por equipo local · items: datos fijos escritos a mano · autoTotal: cuántos datos marca sola
+  special: {
+    '12-25': { id: 'navidad', title: 'NAVIDAD', fx: 'nieve', lights: true, theme: 'navidad', skipZero: true, sub: 'PARA HOY', end: 'FELIZ NAVIDAD', capTitle: 'Navidad en la NBA 🎄',
+      pal: { name: 'navidad', bg: '#0b2a1a', fg: '#fff6e8', hi: '#ff4d4d', dim: '#8fb59a', star: '#e8f4ff' } },
+    '2026-12-31': { id: 'resumen', title: 'LO MEJOR DE 2026', big: '2026', fx: 'fuegos', theme: 'ano', skipZero: true, end: 'FELIZ 2027', over: 'FIN 2026', ask: '¿Cuál fue tu', ask2: 'momento de 2026?',
+      capTitle: 'Lo mejor de 2026 en la NBA 🎆', capAsk: '¿Cuál fue tu momento del año?', capTags: ['#NBA', '#NBAenEspañol', '#Knicks', '#LeBron', '#Resumen2026'],
+      pal: { name: 'resumen', bg: '#0b0b24', fg: '#ffffff', hi: '#ffd23f', dim: '#8d8dc4', star: '#5a5a9a' },
+      items: [
+        { team: 'Miami Heat', label: 'Nº 5', big: '3º', head: 'en triples de la historia: Klay Thompson', ctx: 'Pasó a Ray Allen.', foot: ['Heat', '3 DIC', 'vs Wizards'], viz: { k: 'rank', rows: ['1 CURRY', '2 HARDEN', '3 KLAY'], me: 2 } },
+        { team: 'Boston Celtics', label: 'Nº 4', big: '94-84', head: 'y la NBA Cup es de los Celtics', ctx: 'Tatum, el MVP.', foot: ['Celtics', '11 DIC', 'vs Spurs'], viz: { k: 'vs', a: 'San Antonio Spurs', b: 'Boston Celtics' } },
+        { team: '', label: 'Nº 3', big: '2', head: 'gigantes cambiaron de equipo', ctx: '', cap: 'LeBron a los 76ers y Giannis al Heat.', foot: ['NBA', '', 'Verano de 2026'], viz: { k: 'mudanza', rows: [['Los Angeles Lakers', 'Philadelphia 76ers', 'LEBRON'], ['Milwaukee Bucks', 'Miami Heat', 'GIANNIS']] } },
+        { team: 'Miami Heat', label: 'Nº 2', big: '83', head: 'puntos de Bam Adebayo en un partido', ctx: 'Solo Wilt hizo más: 100.', foot: ['Heat', '10 MAR', 'vs Wizards'], viz: { k: 'barras', rows: [['WILT', 100], ['BAM', 83], ['KOBE', 81]], me: 1 } },
+        { team: 'New York Knicks', label: 'Nº 1', big: '53', head: 'años después, los Knicks son campeones', ctx: 'Remontaron 29 en la Final.', foot: ['Knicks', '13 JUN', '@ Spurs'], viz: { k: 'trofeo' } },
+      ] },
+    '01-01': { id: 'nivel', title: 'AÑO NUEVO', fx: 'fuegos', skipZero: true, sub: 'PARA HOY', end: 'FELIZ AÑO', capTitle: 'Nuevo año, nuevo nivel en la NBA 🎮', 
+      pal: { name: 'nivel', bg: '#1a0b3a', fg: '#ffffff', hi: '#3cffd0', dim: '#a493d6', star: '#5c4fa8' } },
+    '01-06': { id: 'reyes', title: 'REYES', fx: 'estrellas', skipZero: true, autoTotal: 3, gift: true, sub: 'PARA HOY', end: 'FELICES REYES', capTitle: 'Día de Reyes en la NBA 👑',
+      pal: { name: 'reyes', bg: '#0d1440', fg: '#fff6e0', hi: '#ffc83d', dim: '#8f9bd6', star: '#c9d2ff' } },
+  },
+  // Hora de Colombia por fecha y equipo local (solo para las fechas que la muestran)
+  hours: {
+    '2026-12-25': { 'New York Knicks': '12 PM', 'Boston Celtics': '2:30 PM', 'Los Angeles Lakers': '5 PM', 'Minnesota Timberwolves': '8 PM', 'Golden State Warriors': '10:30 PM' },
+    '2027-01-01': { 'Washington Wizards': '5 PM', 'Detroit Pistons': '7:30 PM', 'Toronto Raptors': '7:30 PM', 'Milwaukee Bucks': '8 PM', 'Houston Rockets': '8:30 PM', 'Utah Jazz': '9:30 PM' },
+    '2027-01-06': { 'Brooklyn Nets': '7:30 PM', 'Philadelphia 76ers': '7:30 PM', 'New Orleans Pelicans': '8 PM', 'San Antonio Spurs': '8 PM', 'Golden State Warriors': '10 PM' },
+  },
   maxPrevia: 3, autoTotal: 4,
   strong: 5, // puntaje desde el que un partido de la cartelera cuenta como "interesante" (duelo de arriba, racha de 5+, casi 50-50)
 };
+const previaSpecial = date => PREVIA.special[date] || PREVIA.special[String(date).slice(5)] || null;
+// Datos fijos de una fecha especial (p. ej. el resumen del año), con la misma forma que los demás
+function previaSpecialItems(date) {
+  const sp = previaSpecial(date); if (!sp || !sp.items) return [];
+  return sp.items.map(m => ({ type: 'previa', esp: true, label: m.label, value: m.big, dot: m.team || CURIO_NIGHT, night: !m.team, nightTeams: [], teamLabel: m.team || 'Toda la liga', teams: m.team ? [m.team] : [], score: 20,
+    capEsp: m.cap || m.ctx, viz: m.viz, xf: { team: m.foot[0], score: m.foot[1], rival: m.foot[2] }, hook: `${m.big} ${m.head}`, soc: { big: m.big, head: m.head, ctx: m.ctx, foot: '' } }));
+}
 const tbConfOf = t => (TB_EAST.has(t) ? 'Este' : 'Oeste');
 // Partidos de un día: del calendario; en el modo demo, los partidos reales de 2024-25 de ese día
 function previaFixtures(date) {
@@ -9052,7 +9140,7 @@ function previaItems(src, date) {
     if (!cands.length) return;
     const c = cands.sort((a, b) => b.s - a.s)[0], rival = c.dot === L ? A : L;
     out.push({ type: 'previa', previa: true, kind: c.kind, label: c.label || 'Hoy se juega', value: c.big, dot: c.dot, teamLabel: c.dot, teams: [L, A], score: c.s,
-      hook: `${c.big} ${c.head}`, soc: { big: c.big, head: c.head, ctx: c.ctx, foot: `${c.dot === L ? 'vs' : '@'} ${sh(rival)} · hoy` }, ...(c.cap ? { capCtx: c.cap } : {}) });
+      hook: `${c.big} ${c.head}`, soc: { big: c.big, head: c.head, ctx: c.ctx, foot: `${c.dot === L ? 'vs' : '@'} ${sh(rival)} · hoy` }, ...((PREVIA.hours[date] || {})[L] ? { xf: { team: sh(c.dot), score: PREVIA.hours[date][L], rival: `${c.dot === L ? 'vs' : '@'} ${sh(rival)}` } } : {}), viz: { k: 'vs', a: A, b: L }, ...(c.cap ? { capCtx: c.cap } : {}) });
   });
   // un solo "moneda al aire" y un solo "favorito" (los mejores)
   const seen = new Set();
@@ -9084,20 +9172,86 @@ function previaLeagueItems(src, upTo) {
 }
 
 function previaSlides(date, picks, noGamesLastNight) {
-  const d = fmtDate(date), sp = PREVIA.special[date.slice(5)] || null;
+  const d = fmtDate(date), sp = previaSpecial(date);
   const nToday = previaFixtures(date).length;
-  const slides = [{ kind: 'cover', previa: true, date: d, iso: date, picks, special: sp, zero: !!noGamesLastNight, nToday, dur: 5 }];
-  picks.forEach((it, i) => slides.push({ kind: 'card', previaVideo: true, date: d, it, n: i + 1, of: picks.length, dur: 5 }));
-  slides.push({ kind: 'outro', previa: true, n: picks.length, dur: 3.75 });
+  const slides = [{ kind: 'cover', previa: true, date: d, iso: date, picks, special: sp, zero: !!noGamesLastNight && !(sp && sp.skipZero), hours: !!PREVIA.hours[date], nToday, dur: 5 }];
+  picks.forEach((it, i) => slides.push({ kind: 'card', previaVideo: true, gift: !!(sp && sp.gift), date: d, it, n: i + 1, of: picks.length, dur: 5 }));
+  slides.push({ kind: 'outro', previa: true, special: sp, n: picks.length, dur: 3.75 });
   return slides;
+}
+
+// ── Fondos de las fechas especiales ──
+function pxFx(c, sp, t) {
+  const { w, h } = PX, Q = sp.pal;
+  if (sp.fx === 'nieve') for (let i = 0; i < 40; i++) { const x = Math.floor(pxRand(i) * w), y = Math.floor((pxRand(i + 9) * h + t * (12 + (i % 5) * 6)) % h); prect(c, x, y, i % 3 ? 1 : 2, i % 3 ? 1 : 2, Q.star); }
+  else for (let i = 0; i < 34; i++) if ((Math.floor(t * 4) + i) % 4) prect(c, Math.floor(pxRand(i) * w), Math.floor(pxRand(i + 50) * h), 1, 1, Q.star);
+  if (sp.fx === 'fuegos') for (let k = 0; k < 6; k++) { // uno cada tiempo de la música, arriba y abajo del texto
+    const P = 4 * PXBEAT, q = ((t + P - k * PXBEAT * 0.67) % P) / P, r = Math.floor(t / P + 5 - k * 0.17), x = 14 + Math.floor(pxRand(k * 7 + r) * 150), y = k % 2 ? 262 + Math.floor(pxRand(k + r * 3) * 36) : 16 + Math.floor(pxRand(k + r * 5) * 18), cc = ['#ffd23f', '#ff5d8f', '#3cffd0', '#7cc4ff'][(k + r) % 4];
+    if (q < 0.12) prect(c, x, y + Math.round((0.12 - q) * 160), 1, 4, cc);
+    else if (q < 0.6) { const R = (q - 0.12) * 46; for (let a = 0; a < 12; a++) { const A = a / 12 * Math.PI * 2; prect(c, x + Math.round(Math.cos(A) * R), y + Math.round(Math.sin(A) * R + (q - 0.12) * 10), 2, 2, q > 0.45 && a % 2 ? Q.dim : cc); if (R > 8) prect(c, x + Math.round(Math.cos(A) * R * 0.55), y + Math.round(Math.sin(A) * R * 0.55), 1, 1, '#ffffff'); } }
+  }
+  if (sp.lights) { const cs = ['#ff4d4d', '#ffd23f', '#5ee08a', '#6cc4ff']; for (let i = 0; i < 18; i++) { const x = i * 10 + 4, y = 26 + Math.round(Math.sin(i / 17 * Math.PI * 3) ** 2 * 7); prect(c, x - 4, y - 2, 10, 1, '#2f6b48'); prect(c, x, y, 3, 4, (Math.floor(t / PXBEAT) + i) % 2 ? cs[i % 4] : '#24503a'); } }
+}
+// Cofre de 16×12 (k = tamaño del pixel); abierto suelta brillo
+function pxChest(c, x, y, k, open, Q) {
+  const w1 = '#8a4b1f', w2 = '#5e3012', au = '#ffc83d';
+  prect(c, x - 1, y + (open ? -4 * k : 0) - 1, 16 * k + 2, (open ? 16 : 12) * k + 2, PXC.ink);
+  if (open) { prect(c, x, y - 4 * k, 16 * k, 4 * k, w2); prect(c, x, y - 4 * k, 16 * k, k, au); prect(c, x, y, 16 * k, 4 * k, '#fff3b0'); prect(c, x + 2 * k, y + k, 12 * k, 3 * k, au); }
+  else { prect(c, x, y, 16 * k, 4 * k, w1); prect(c, x, y, 16 * k, k, au); }
+  prect(c, x, y + 4 * k, 16 * k, 8 * k, w1); prect(c, x, y + 4 * k, 16 * k, k, au); prect(c, x, y + 11 * k, 16 * k, k, w2);
+  prect(c, x, y + 4 * k, 2 * k, 8 * k, au); prect(c, x + 14 * k, y + 4 * k, 2 * k, 8 * k, au);
+  prect(c, x + 7 * k, y + 4 * k, 2 * k, 3 * k, open ? w2 : '#fff6e0');
+}
+// Reyes: el cofre tiembla y se abre; después entra el dato
+function pxGiftIntro(c, s, t, P) {
+  const { w, h, S } = PX, cx = PXCX, sp = PREVIA.special['01-06'], open = t > 0.65;
+  prect(c, 0, 0, w, h, P.bg); pxFx(c, { ...sp, pal: P }, t);
+  ptext(c, `REGALO ${s.n}/${s.of}`, cx, 60, 8, P.fg, 'center');
+  if (open) for (let a = 0; a < 16; a++) { const A = a / 16 * Math.PI * 2, r1 = 38 + ((Math.floor(t * 12) + a) % 2) * 6; for (let q = r1; q < r1 + 26; q += 5) prect(c, cx + Math.cos(A) * q, 142 + Math.sin(A) * q, 2, 2, P.hi); }
+  pxChest(c, cx - 32 + (!open && t > 0.25 ? (Math.floor(t * 20) % 2 ? 2 : -2) : 0), 122, 4, open, P);
+  if (!open) ptext(c, '¿QUÉ TRAE?', cx, 208, 8, P.hi, 'center');
+}
+const pxBig = (c, s, y, sz, col) => { ptext(c, s, PXCX + 1, y + 1, sz, PXC.ink, 'center'); ptext(c, s, PXCX, y, sz, col, 'center'); };
+function pxEspCover(c, s, t, P) { // portadas de resumen, año nuevo y Reyes
+  const { w, h, S } = PX, cx = PXCX, sp = s.special, Q = sp.pal, cw = S.r - S.l;
+  prect(c, 0, 0, w, h, Q.bg); pxFx(c, sp, t);
+  ptext(c, `NBA · ${s.date}`, cx, S.t, 8, Q.dim, 'center');
+  let a = `${s.picks.length} DATO${s.picks.length === 1 ? '' : 'S'}`, b = sp.sub || '';
+  if (sp.id === 'resumen') {
+    if (t > 0.15) pxBig(c, 'LO MEJOR', 74, 16, Q.fg);
+    if (t > 0.35) ptext(c, 'DE LA NBA EN', cx, 98, 8, Q.dim, 'center');
+    const n = [...sp.big].map((d, i) => (t > 0.9 + i * 0.25 ? d : String(Math.floor(t * 17 + i * 3) % 10))).join('');
+    if (t > 0.5) pxBig(c, n, 116, 32, Q.hi);
+    if (t > 1.9) pxBigTrophy(c, cx - 18, 160, 4, Q.hi);
+    a = `TOP ${s.picks.length}`; b = 'DEL AÑO';
+  } else if (sp.id === 'nivel') {
+    const y = +s.iso.slice(0, 4), p = pclamp(pstep(t) / 1.25);
+    ptext(c, p < 1 ? 'CARGANDO…' : '¡LEVEL UP!', cx, 74, 8, p < 1 ? Q.dim : Q.hi, 'center');
+    pframe(c, S.l + 10, 88, cw - 20, 12, Q.fg); for (let i = 0; i < Math.floor(p * 14); i++) prect(c, S.l + 13 + i * 8.2, 91, 6, 6, Q.hi);
+    pxBig(c, 'NIVEL', 114, 16, Q.fg); pxBig(c, String(p < 1 ? y - 1 : y), 136 - (p >= 1 && t < 1.45 ? 3 : 0), 32, p < 1 ? Q.dim : Q.hi);
+    if (t > 1.5) { const n = Math.min(s.nToday, 6); for (let i = 0; i < Math.min(n, Math.floor((t - 1.5) / 0.08) + 1); i++) pball(c, cx - n * 11 + i * 22 + 3, 178, 2); }
+  } else {
+    const n = Math.min(s.picks.length, 3);
+    // estrella que guía
+    const sx = Math.round(S.l + 4 + pclamp(pstep(t) / 1.2) * (cx - S.l - 4)), sy = 66 + Math.round(Math.sin(pclamp(t / 1.2) * Math.PI) * -6);
+    for (let i = 1; i < 9; i++) if (t < 1.4 && sx - i * 5 > 8) prect(c, sx - i * 5, sy + (i % 2), 2, 1, Q.dim);
+    prect(c, sx - 1, sy - 6, 2, 13, Q.hi); prect(c, sx - 6, sy - 1, 13, 2, Q.hi); prect(c, sx - 3, sy - 3, 6, 6, '#ffffff');
+    if (t > 0.4) ptext(c, 'DÍA DE', cx, 84, 8, Q.fg, 'center'); if (t > 0.6) pxBig(c, 'REYES', 98, 24, Q.hi);
+    for (let i = 0; i < n; i++) if (t > 0.9 + i * 0.25) pxChest(c, Math.round(cx - n * 23 + i * 46 + 7), 146 - (t < 1.0 + i * 0.25 ? 6 : 0) - (Math.floor(t / PXBEAT) % n === i ? 2 : 0), 2, false, Q);
+    a = `${s.picks.length} REGALO${s.picks.length === 1 ? '' : 'S'}`;
+  }
+  if (s.hours && sp.id !== 'resumen' && t > 1.6) ptext(c, 'HORA COLOMBIA', cx, 199, 8, Q.dim, 'center');
+  if (t > 1.9) { const by = 212; pbox(c, S.l - 5, by, cw + 10, 30, Q.hi, Q.star); c.font = pf(16); ptext(c, a, cx + 1, by + 4, 16, Q.bg, 'center'); ptext(c, b, cx, by + 21, 8, Q.bg, 'center'); }
+  else pxHandle(c, cx, 235, Q.dim, 'center');
 }
 
 // ── Portada: "ANOCHE 0 PARTIDOS" (si no hubo) → "HOY SE JUEGA" (o el título de la fecha especial) ──
 function pxPreviaCover(c, s, t, P) {
+  if (s.special && s.special.id !== 'navidad') return pxEspCover(c, s, t, P);
   const { w, h, S } = PX, cx = PXCX, B = PXBEAT, sp = s.special, Q = sp ? sp.pal : P;
   const t1 = s.zero ? 4 * B : 0; // primera parte: 4 tiempos
   prect(c, 0, 0, w, h, Q.bg);
-  if (sp && sp.snow) for (let i = 0; i < 40; i++) { const x = Math.floor(pxRand(i) * w), y = Math.floor((pxRand(i + 9) * h + t * (12 + (i % 5) * 6)) % h); prect(c, x, y, i % 3 ? 1 : 2, i % 3 ? 1 : 2, Q.star); }
+  if (sp) pxFx(c, sp, t);
   else for (let i = 0; i < 24; i++) { const x = (i * 37) % w, y = 8 + (i * 53) % 300; if ((Math.floor(t * 4) + i) % 3) prect(c, x, y, 1, 1, Q.star); }
   if (t < t1) {
     // Marcador apagado: ANOCHE / 0 / PARTIDOS, el 0 parpadea como un foco dañado
@@ -9130,46 +9284,56 @@ function pxPreviaCover(c, s, t, P) {
     const by = 212, cw = S.r - S.l;
     pbox(c, S.l, by, cw, 30, Q.hi, Q.star);
     ptext(c, `${s.picks.length} DATOS`, cx, by + 4, 16, Q.bg, 'center');
-    ptext(c, 'PARA ESTA NOCHE', cx, by + 21, 8, Q.bg, 'center');
+    ptext(c, (sp && sp.sub) || 'PARA ESTA NOCHE', cx, by + 21, 8, Q.bg, 'center');
+    if (sp && s.hours) ptext(c, 'HORA COLOMBIA', cx, 184, 8, Q.dim, 'center');
   } else pxHandle(c, cx, 235, Q.dim, 'center');
 }
 
 // Selección automática: hasta 3 de la cartelera; se completa hasta 4 con datos de temporada de los equipos de hoy
 // y después con la liga, sin repetir equipos
-function previaAuto(items) {
-  const sel = new Set(), used = new Set();
+function previaAuto(items, date) {
+  const sel = new Set(), used = new Set(), sp = date ? previaSpecial(date) : null, total = (sp && sp.autoTotal) || PREVIA.autoTotal;
+  if (items.some(it => it.esp)) { items.forEach((it, i) => { if (it.esp) sel.add(i); }); return sel; } // la fecha trae sus propios datos
   const take = (it, i) => { sel.add(i); it.teams.forEach(t => used.add(t)); used.add(it.dot); };
   items.forEach((it, i) => { if (it.previa && sel.size < PREVIA.maxPrevia) take(it, i); });
-  items.forEach((it, i) => { if ((it.season || it.liga) && sel.size < PREVIA.autoTotal && !used.has(it.dot)) take(it, i); });
+  items.forEach((it, i) => { if ((it.season || it.liga) && sel.size < total && !used.has(it.dot)) take(it, i); });
   return sel;
 }
 
 // Cierre de "Hoy se juega": la pregunta es sobre los partidos de hoy
 function pxPreviaOutro(c, s, t, P) {
   const { w, h, S } = PX, cx = PXCX;
-  prect(c, 0, 0, w, h, P.bg);
+  const sp = s.special || {}, over = sp.over || 'GAME OVER', endTx = sp.end || 'HOY HAY NBA';
+  prect(c, 0, 0, w, h, P.bg); if (sp.fx) pxFx(c, sp, t);
   const g = pclamp(pstep(t) / 0.5);
-  ptext(c, 'GAME OVER'.slice(0, Math.round(g * 9)), cx, 70, 16, P.hi, 'center');
-  if (t > 0.7) ptext(c, '¿Quién gana hoy?', cx, 108, 8, P.fg, 'center');
+  ptext(c, over.slice(0, Math.round(g * over.length)), cx, 70, 16, P.hi, 'center');
+  if (t > 0.7) { ptext(c, sp.ask || '¿Quién gana hoy?', cx, sp.ask2 ? 102 : 108, 8, P.fg, 'center'); if (sp.ask2) ptext(c, sp.ask2, cx, 114, 8, P.fg, 'center'); }
   if (t > 1.0) { ptext(c, 'Cuéntalo en los', cx, 134, 8, P.dim, 'center'); ptext(c, 'comentarios', cx, 146, 8, P.dim, 'center'); }
   const B = PXBEAT, k = Math.floor((t - 2 * B) / B);
   if (t >= 2 * B) { ptext(c, 'CONTINUE?', cx, 172, 8, P.fg, 'center'); if (k < 3) ptext(c, String(3 - k), cx, 186, 16, P.hi, 'center'); }
-  if (k >= 3) { c.font = pf(8); const bw = Math.ceil(c.measureText('HOY HAY NBA').width) + 16, bx = Math.round(cx - bw / 2); pbox(c, bx, 184, bw, 20, P.hi, P.star); ptext(c, 'HOY HAY NBA', bx + 8, 190, 8, P.bg); }
+  if (k >= 3) { c.font = pf(8); const bw = Math.ceil(c.measureText(endTx).width) + 16, bx = Math.round(cx - bw / 2); pbox(c, bx, 184, bw, 20, P.hi, P.star); ptext(c, endTx, bx + 8, 190, 8, P.bg); }
   if (t > 1.0) pxHandle(c, cx, 216, P.hi, 'center');
   pball(c, S.r - 16, 230 - Math.round(Math.abs(Math.sin((t / B) * Math.PI)) * 18), 2);
 }
 
+const curioHourMin = h => { const m = String(h).match(/(\d+)(?::(\d+))? (AM|PM)/); return m ? (+m[1] % 12 + (m[3] === 'PM' ? 12 : 0)) * 60 + (+m[2] || 0) : 0; };
 // Texto de la publicación
 function previaCaption(date, picks) {
-  const sp = PREVIA.special[date.slice(5)];
+  const sp = previaSpecial(date);
   const lines = picks.map((it, i) => {
     let c = (it.capCtx != null ? it.capCtx : it.soc.ctx || '').replace(/\s+/g, ' ').trim().replace(/\.$/, '');
     const first = c.split(/[\s(]/)[0];
     if (c && /^[A-ZÁÉÍÓÚÑ][a-záéíóúñ]/.test(c) && !TEAMS.some(t => curioShort(t) === first)) c = c[0].toLowerCase() + c.slice(1); // los nombres de equipo quedan con mayúscula
-    return `${i + 1}. ${curioShort(it.dot)}: ${it.soc.big} ${it.soc.head}${c ? ', ' + c : ''}`;
+    const nm = curioShort(it.dot); // si el titular ya nombra al equipo, no se repite delante
+    return `${i + 1}. ${it.soc.head.includes(nm) ? '' : nm + ': '}${it.soc.big} ${it.soc.head}${c ? (c[0] === '¿' ? '. ' : ', ') + c : ''}`;
   });
   const teamTags = [...new Set(picks.map(it => '#' + curioShort(it.dot).replace(/[^\p{L}\p{N}]/gu, '')))];
   const tags = ['#NBA', '#NBAenEspañol', ...teamTags, '#baloncesto', '#basketball'].slice(0, 5);
+  if (sp && sp.capTitle) { // fechas especiales: título propio y, si la hay, la hora de cada partido
+    const hs = PREVIA.hours[date], fx = hs && !sp.items ? '\n\n' + previaFixtures(date).map(f => ({ f, h: hs[f.local] || '' })).sort((a, b) => curioHourMin(a.h) - curioHourMin(b.h)).map(({ f, h }) => `${h} · ${curioShort(f.away)} @ ${curioShort(f.local)}`).join('\n') + '\n(hora Colombia)' : '';
+    const body = picks.map((it, i) => (it.esp ? `${picks.length - i}. ${it.soc.big} ${it.soc.head}. ${it.capEsp}` : lines[i])).join('\n');
+    return `${sp.capTitle}\n\n${body}${fx}\n\n${sp.capAsk || '¿Quién gana hoy?'}\n\n${(sp.capTags && picks.some(it => it.esp) ? sp.capTags : tags).join(' ')}`;
+  }
   return `Hoy se juega en la NBA · ${sp ? sp.title[0] + sp.title.slice(1).toLowerCase() + ' · ' : ''}${fmtDate(date)} 🗓️\n\n${lines.join('\n')}\n\n¿Quién gana hoy?\n\n${tags.join(' ')}`;
 }
 
@@ -9183,7 +9347,7 @@ function previaBuild(date) {
   let season = [];
   try { season = curioSeasonFacts(upTo, { date: prev, items: [], dayTeams: teams }); } catch (e) { season = []; }
   const liga = previaLeagueItems(upTo, prev);
-  const items = [...cart, ...season, ...liga];
+  const items = [...previaSpecialItems(date), ...cart, ...season, ...liga];
   // Anoche sin partidos: según el calendario (o tus partidos si no hay calendario cargado)
   const zero = curioDemo ? !(curioDemoGames || []).some(g => g.date === prev) : (SCHEDULE && SCHEDULE.length) ? !SCHEDULE.some(f => f.date === prev) : !src.some(g => g.date === prev);
   return { date, fixtures, items, zero, nSeason: season.length };
@@ -9199,7 +9363,7 @@ function openPrevia() {
 }
 function closePrevia() { const ov = document.getElementById('cur-previa'); if (ov) ov.style.display = 'none'; if (pvState && pvState.video) URL.revokeObjectURL(pvState.video.url); pvState = null; }
 function pvReset() { if (pvState.video) { URL.revokeObjectURL(pvState.video.url); pvState.video = null; } }
-function previaSetDate(v, quiet) { if (!pvState || !v) return; pvState.B = previaBuild(v); pvState.sel = previaAuto(pvState.B.items); pvReset(); if (!quiet) renderPrevia(); }
+function previaSetDate(v, quiet) { if (!pvState || !v) return; pvState.B = previaBuild(v); pvState.sel = previaAuto(pvState.B.items, v); pvReset(); if (!quiet) renderPrevia(); }
 function togglePreviaItem(i) { const st = pvState; if (!st) return; if (st.sel.has(i)) st.sel.delete(i); else st.sel.add(i); pvReset(); renderPrevia(); }
 function setPreviaMusic(v) { if (!pvState) return; pvState.music = v || null; PXMUSIC = pvState.music; pvReset(); renderPrevia(); }
 const previaPicks = st => st.B.items.filter((it, i) => st.sel.has(i));
@@ -9213,7 +9377,7 @@ function renderPrevia() {
       <span class="soc-type">${curioEsc(it.label || CURIO_JTYPES[it.type].label)}</span>
       <span class="soc-txt">${curioDot(it.dot)}<b>${curioEsc(curioShort(it.dot))}:</b> ${curioEsc(it.soc.big)} ${curioEsc(it.soc.head)}</span></label>`;
   const group = (title, f, empty) => { const rows = B.items.map((it, i) => (f(it) ? row(it, i) : '')).join(''); return rows ? `<div class="soc-group">${title}</div>${rows}` : empty ? `<div class="soc-group">${title}</div><div class="soc-empty">${empty}</div>` : ''; };
-  const sp = PREVIA.special[B.date.slice(5)];
+  const sp = previaSpecial(B.date);
   const info = !B.fixtures.length ? `No hay partidos el ${fmtDate(B.date)} en el calendario.` : `${fmtDate(B.date)}${sp ? ' · ' + sp.title.toLowerCase() : ''} · ${B.fixtures.length} partido${B.fixtures.length === 1 ? '' : 's'}${B.zero ? ' · anoche no hubo partidos' : ''}`;
   ov.innerHTML = `<div class="profile-modal soc-modal">
     <div class="soc-head">
@@ -9229,6 +9393,7 @@ function renderPrevia() {
       </select>
     </div>
     ${B.fixtures.length ? `<div class="soc-list">
+      ${group('⭐ Especial de hoy', it => it.esp, '')}
       ${group('🗓️ La cartelera de hoy', it => it.previa, 'Ningún partido de hoy tiene un dato llamativo.')}
       ${group('📅 Datos de temporada (opcionales)', it => it.season, 'Todavía no hay datos de temporada para los equipos de hoy: aparecen cuando llevan 10 partidos y están entre los 5 mejores o peores en algo.')}
       ${group('📋 La liga', it => it.liga, '')}
